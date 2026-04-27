@@ -255,7 +255,27 @@ async function startRecording() {
   mediaRecorder.onstop = async () => {
     const blob = new Blob(audioChunks, { type: "audio/webm" });
     const buf = await blob.arrayBuffer();
-    await coach.sendAudio(buf);
+    // Decode the WebM in the renderer (AudioContext supports it natively).
+    // Send raw mono Float32 samples + sample rate to main — no native decoding deps.
+    try {
+      const ctx = new AudioContext();
+      const audioBuf = await ctx.decodeAudioData(buf);
+      // Mix down to mono
+      let mono;
+      if (audioBuf.numberOfChannels === 1) {
+        mono = audioBuf.getChannelData(0);
+      } else {
+        const ch0 = audioBuf.getChannelData(0);
+        const ch1 = audioBuf.getChannelData(1);
+        mono = new Float32Array(ch0.length);
+        for (let i = 0; i < ch0.length; i++) mono[i] = (ch0[i] + ch1[i]) * 0.5;
+      }
+      ctx.close();
+      await coach.sendAudio(mono, audioBuf.sampleRate);
+    } catch (e) {
+      console.error("decodeAudioData failed:", e);
+      setHint("audio decode failed: " + e.message, "error");
+    }
   };
   mediaRecorder.start();
   companion.classList.add("recording");

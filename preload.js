@@ -1,7 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("coach", {
-  sendAudio: (arrayBuffer) => ipcRenderer.invoke("audio-blob", arrayBuffer),
+  sendAudio: (samples, sampleRate) =>
+    ipcRenderer.invoke("audio-samples", { samples, sampleRate }),
   setMousePassthrough: (passthrough) => ipcRenderer.send("set-mouse-passthrough", passthrough),
   getCursorPos: () => ipcRenderer.invoke("get-cursor-pos"),
   onToggleRecording: (cb) => ipcRenderer.on("toggle-recording", (_e, payload) => cb(payload)),

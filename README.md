@@ -47,11 +47,12 @@ finish, and it'll look at the new screenshot to figure out what's next.
 
 ## Requirements
 
-- Windows 10 / 11
-- **Python 3.9+** with `pip install faster-whisper` (for local
-  speech-to-text — no audio leaves your machine)
-- Internet connection (the AI brain runs in the cloud)
+- Windows 10 / 11 (64-bit)
+- Internet connection (the AI brain runs in the cloud — your audio stays local)
 - Microphone
+
+That's it. No Python, no extra installs — speech-to-text runs as embedded
+WebAssembly inside the app.
 
 ## How it works
 

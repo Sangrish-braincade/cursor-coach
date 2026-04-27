@@ -85,62 +85,74 @@ function createOverlay() {
   // Allow clicks to pass through except where there's a hit-target (toggled via IPC)
 }
 
-function startWhisper() {
-  const py = process.platform === "win32" ? "python" : "python3";
-  whisperProc = spawn(py, [path.join(__dirname, "whisper_sidecar.py")], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+// ---- Whisper STT via @xenova/transformers (pure JS + WebAssembly, no Python) ----
+// Model auto-downloads to userData on first launch (~75 MB, one-time).
+// Audio comes in pre-decoded as a Float32Array from the renderer (AudioContext).
+let whisperPipeline = null;
+let whisperLoading = null;
 
-  let buf = "";
-  whisperProc.stdout.on("data", (data) => {
-    buf += data.toString();
-    let idx;
-    while ((idx = buf.indexOf("\n")) !== -1) {
-      const line = buf.slice(0, idx).trim();
-      buf = buf.slice(idx + 1);
-      if (!line) continue;
-      try {
-        const msg = JSON.parse(line);
-        if (msg.log) {
-          console.log("[whisper]", msg.log);
-          if (msg.log === "ready") {
-            whisperReady = true;
-            sendToOverlay("status", { ready: true });
-          }
-        } else if (msg.error) {
-          console.error("[whisper error]", msg.error);
-          if (pendingTranscribe) {
-            pendingTranscribe.reject(new Error(msg.error));
-            pendingTranscribe = null;
-          }
-        } else if (msg.text !== undefined) {
-          if (pendingTranscribe) {
-            pendingTranscribe.resolve(msg);
-            pendingTranscribe = null;
-          }
-        }
-      } catch (e) {
-        console.warn("[whisper parse]", line);
-      }
+async function startWhisper() {
+  whisperLoading = (async () => {
+    sendToOverlay("status", { loadingWhisper: true });
+    try {
+      // Dynamic ESM import — @xenova/transformers is ESM-only
+      const tf = await import("@xenova/transformers");
+      // Cache models in user data dir so packaged app can write
+      tf.env.cacheDir = path.join(app.getPath("userData"), "whisper-cache");
+      tf.env.allowRemoteModels = true;
+      tf.env.allowLocalModels = true;
+      // Disable browser-only WASM proxy threading (we're in Node, not a browser)
+      tf.env.backends.onnx.wasm.numThreads = 1;
+
+      console.log("[whisper] loading whisper-base.en…");
+      whisperPipeline = await tf.pipeline(
+        "automatic-speech-recognition",
+        "Xenova/whisper-base.en",
+      );
+      whisperReady = true;
+      sendToOverlay("status", { loadingWhisper: false, ready: true });
+      console.log("[whisper] ready");
+    } catch (e) {
+      console.error("[whisper] failed to load:", e);
+      sendToOverlay("status", {
+        loadingWhisper: false,
+        error: "whisper failed to load: " + (e.message || e),
+      });
     }
-  });
-
-  whisperProc.stderr.on("data", (d) => {
-    process.stderr.write(`[whisper stderr] ${d}`);
-  });
-
-  whisperProc.on("exit", (code) => {
-    console.log("[whisper] exited", code);
-    whisperReady = false;
-  });
+  })();
+  return whisperLoading;
 }
 
-function transcribe(audioPath) {
-  return new Promise((resolve, reject) => {
-    if (!whisperReady) return reject(new Error("whisper not ready"));
-    pendingTranscribe = { resolve, reject };
-    whisperProc.stdin.write(JSON.stringify({ audio_path: audioPath }) + "\n");
+async function transcribe(audioFloat32, sampleRate) {
+  if (!whisperReady || !whisperPipeline) {
+    if (whisperLoading) await whisperLoading;
+    if (!whisperReady) throw new Error("whisper not ready");
+  }
+  // Pipeline accepts Float32Array. If sample rate isn't 16k, resample first.
+  const samples = sampleRate === 16000 ? audioFloat32 : resampleTo16k(audioFloat32, sampleRate);
+  const out = await whisperPipeline(samples, {
+    chunk_length_s: 30,
+    stride_length_s: 5,
+    return_timestamps: false,
   });
+  return { text: (out?.text || "").trim() };
+}
+
+// Linear resample to 16 kHz mono — Whisper's expected input rate.
+function resampleTo16k(input, srIn) {
+  const srOut = 16000;
+  if (srIn === srOut) return input;
+  const ratio = srIn / srOut;
+  const outLen = Math.floor(input.length / ratio);
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const srcIdx = i * ratio;
+    const i0 = Math.floor(srcIdx);
+    const i1 = Math.min(i0 + 1, input.length - 1);
+    const frac = srcIdx - i0;
+    out[i] = input[i0] * (1 - frac) + input[i1] * frac;
+  }
+  return out;
 }
 
 async function captureScreen() {
@@ -374,12 +386,18 @@ function toggleRecording() {
 }
 
 // IPC handlers
-ipcMain.handle("audio-blob", async (_evt, arrayBuffer) => {
-  const tmpPath = path.join(os.tmpdir(), `cursor-coach-${Date.now()}.webm`);
-  fs.writeFileSync(tmpPath, Buffer.from(arrayBuffer));
+// Renderer sends a Float32Array of mono audio samples + the source sample rate
+// (decoded via AudioContext, so any input format works — we never touch WebM here).
+ipcMain.handle("audio-samples", async (_evt, payload) => {
   try {
+    const { samples, sampleRate } = payload || {};
+    if (!samples || !samples.length) {
+      sendToOverlay("status", { error: "empty audio" });
+      return;
+    }
+    const audio = samples instanceof Float32Array ? samples : new Float32Array(samples);
     sendToOverlay("status", { transcribing: true });
-    const { text } = await transcribe(tmpPath);
+    const { text } = await transcribe(audio, sampleRate || 16000);
     console.log("[transcript]", JSON.stringify(text));
     sendToOverlay("status", { transcribing: false, transcript: text });
 
@@ -406,10 +424,6 @@ ipcMain.handle("audio-blob", async (_evt, arrayBuffer) => {
   } catch (e) {
     console.error(e);
     sendToOverlay("status", { error: String(e.message || e) });
-  } finally {
-    try {
-      fs.unlinkSync(tmpPath);
-    } catch {}
   }
 });
 
