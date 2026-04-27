@@ -1,0 +1,59 @@
+{
+  "name": "cursor-coach",
+  "version": "0.1.0",
+  "description": "Voice-driven AI guide cursor — points and teaches, never clicks.",
+  "main": "main.js",
+  "author": "Sang Rishabh <sangrish03@gmail.com>",
+  "scripts": {
+    "start": "electron .",
+    "setup-whisper": "pip install faster-whisper && python whisper_sidecar.py --prefetch",
+    "build": "electron-builder --win nsis",
+    "build:dir": "electron-builder --win --dir"
+  },
+  "dependencies": {
+    "msedge-tts": "^2.0.5",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "electron": "^32.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "sh.vibecon.cursorcoach",
+    "productName": "CursorCoach",
+    "copyright": "Copyright © 2026 Sang Rishabh",
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "overlay.html",
+      "overlay.js",
+      "settings.html",
+      "whisper_sidecar.py",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/{electron,electron-builder,@google-cloud,dotenv}/**",
+      "!**/*.{md,markdown,ts,map,d.ts}",
+      "!**/{.env,.env.*,.eslintrc*,.prettierrc*,vertex-key.json,.admin-token-local,.dev.vars}"
+    ],
+    "extraResources": [
+      { "from": "whisper_sidecar.py", "to": "whisper_sidecar.py" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "artifactName": "CursorCoach-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CursorCoach"
+    }
+  }
+}

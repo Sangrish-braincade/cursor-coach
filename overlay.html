@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>CursorCoach Overlay</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        width: 100%; height: 100%;
+        background: transparent;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        color: #fff;
+        -webkit-user-select: none;
+        cursor: default;
+      }
+      svg { display: block; }
+
+      /* ---- Vignette: subtle focus dimmer when active ---- */
+      #vignette {
+        position: fixed; inset: 0;
+        pointer-events: none;
+        background: radial-gradient(ellipse at center, transparent 30%, rgba(8,7,15,0.35) 100%);
+        opacity: 0;
+        transition: opacity 0.4s ease;
+        z-index: 0;
+      }
+      #vignette.active { opacity: 1; }
+
+      /* ---- Trail dots: fade behind cursor as it moves ---- */
+      .trail {
+        position: fixed;
+        pointer-events: none;
+        width: 6px; height: 6px;
+        border-radius: 50%;
+        background: radial-gradient(circle, #B14EFF 0%, rgba(177,78,255,0) 70%);
+        z-index: 1;
+        animation: trail-fade 0.9s ease-out forwards;
+      }
+      @keyframes trail-fade {
+        0%   { opacity: 0.85; transform: scale(1); }
+        100% { opacity: 0;    transform: scale(0.3); }
+      }
+
+      /* ---- Companion ---- */
+      #companion {
+        position: fixed;
+        pointer-events: none;
+        z-index: 2;
+        opacity: 0;
+        transform: scale(0.6);
+        transition: opacity 0.18s ease, transform 0.18s ease,
+                    left 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+                    top  0.95s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #companion.active { opacity: 1; transform: scale(1); }
+      #companion.idle {
+        transition: opacity 0.18s ease, transform 0.18s ease,
+                    left 0.12s ease-out, top 0.12s ease-out;
+      }
+      /* walking = deliberate stroll to next point (slower, so the bear can stroll) */
+      #companion.walking {
+        transition: opacity 0.18s ease, transform 0.18s ease,
+                    left 1.5s cubic-bezier(0.4, 0, 0.2, 1),
+                    top  1.5s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+
+      .cursor-svg {
+        width: 20px; height: 26px;
+        filter: drop-shadow(0 0 4px rgba(177,78,255,0.85))
+                drop-shadow(0 0 8px rgba(78,166,255,0.5));
+        transition: opacity 0.18s ease;
+      }
+
+      .accent {
+        position: absolute;
+        width: 5px; height: 5px;
+        border-radius: 50%;
+        background: #4EA6FF;
+        box-shadow: 0 0 6px #4EA6FF, 0 0 12px rgba(78,166,255,0.4);
+        top: 24px; left: 14px;
+        opacity: 0;
+        transition: opacity 0.2s;
+      }
+      #companion.active .accent { opacity: 1; }
+
+      /* ---- Cute teddy mascot beside the cursor ---- */
+      .mascot {
+        position: absolute;
+        width: 38px; height: 38px;
+        top: 22px; left: 16px;
+        opacity: 0;
+        transform-origin: 50% 65%;
+        transition: opacity 0.22s ease, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+        filter: drop-shadow(0 3px 6px rgba(0,0,0,0.45));
+        pointer-events: none;
+      }
+      .mascot svg { width: 100%; height: 100%; display: block; }
+      #companion.active .mascot { opacity: 1; }
+
+      /* idle: gentle breathing bob */
+      .mascot { animation: bear-bob 2.6s ease-in-out infinite; }
+      @keyframes bear-bob {
+        0%, 100% { transform: translateY(0); }
+        50%      { transform: translateY(-2.5px); }
+      }
+
+      /* recording: more energetic bounce */
+      #companion.recording .mascot {
+        animation: bear-bounce 0.55s ease-in-out infinite;
+      }
+      @keyframes bear-bounce {
+        0%, 100% { transform: scale(1.06) translateY(0); }
+        50%      { transform: scale(1.06) translateY(-4.5px); }
+      }
+
+      /* processing: thinking head tilt + thought dots above */
+      #companion.processing .mascot {
+        animation: bear-tilt 1.4s ease-in-out infinite;
+      }
+      @keyframes bear-tilt {
+        0%, 100% { transform: rotate(-7deg) translateY(0); }
+        50%      { transform: rotate(7deg)  translateY(-1px); }
+      }
+
+      /* guiding: alert "look here" lean */
+      #companion.guiding .mascot {
+        animation: bear-nod 1.4s ease-in-out infinite;
+      }
+      @keyframes bear-nod {
+        0%, 100% { transform: rotate(0deg) scale(1); }
+        50%      { transform: rotate(3deg) scale(1.06); }
+      }
+
+      /* thought dots — float above the bear during processing */
+      .think-dots {
+        position: absolute;
+        top: -8px; right: -10px;
+        display: flex;
+        gap: 3px;
+        opacity: 0;
+        transition: opacity 0.25s;
+      }
+      #companion.processing .think-dots { opacity: 1; }
+      .think-dots span {
+        width: 4px; height: 4px;
+        border-radius: 50%;
+        background: #B14EFF;
+        box-shadow: 0 0 6px #B14EFF;
+        animation: dot-pulse 1.1s ease-in-out infinite;
+      }
+      .think-dots span:nth-child(1) { animation-delay: 0s;    }
+      .think-dots span:nth-child(2) { animation-delay: 0.18s; }
+      .think-dots span:nth-child(3) { animation-delay: 0.36s; }
+      @keyframes dot-pulse {
+        0%, 100% { opacity: 0.35; transform: scale(0.7); }
+        50%      { opacity: 1;    transform: scale(1.25); }
+      }
+
+      /* ---- WALKING — legs alternate, arms swing opposite ---- */
+      .leg, .arm { transform-box: fill-box; transform-origin: 50% 30%; }
+      .leg-l, .arm-l { transform-origin: 50% 30%; }
+
+      #companion.walking .mascot { animation: bear-walk-bob 0.36s linear infinite; }
+      #companion.walking .leg-l  { animation: leg-step-a 0.36s ease-in-out infinite; }
+      #companion.walking .leg-r  { animation: leg-step-b 0.36s ease-in-out infinite; }
+      #companion.walking .arm-l  { animation: arm-swing-b 0.36s ease-in-out infinite; }
+      #companion.walking .arm-r  { animation: arm-swing-a 0.36s ease-in-out infinite; }
+      @keyframes bear-walk-bob {
+        0%, 100% { transform: translateY(0); }
+        50%      { transform: translateY(-2px); }
+      }
+      @keyframes leg-step-a {
+        0%, 100% { transform: translateY(0)   rotate(0); }
+        50%      { transform: translateY(-3px) rotate(-12deg); }
+      }
+      @keyframes leg-step-b {
+        0%, 100% { transform: translateY(-3px) rotate(12deg); }
+        50%      { transform: translateY(0)    rotate(0); }
+      }
+      @keyframes arm-swing-a {
+        0%, 100% { transform: rotate(0); }
+        50%      { transform: rotate(18deg); }
+      }
+      @keyframes arm-swing-b {
+        0%, 100% { transform: rotate(18deg); }
+        50%      { transform: rotate(0); }
+      }
+      /* While walking, suppress the idle bob so it doesn't fight the walk anim */
+      #companion.walking .mascot { animation-name: bear-walk-bob; }
+
+      /* ---- TALKING — mouth opens/closes per spoken word ---- */
+      .mouth-open    { opacity: 0; transition: opacity 0.05s; }
+      .mouth-closed  { opacity: 1; transition: opacity 0.05s; }
+      #companion.speaking-word .mouth-open    { opacity: 1; }
+      #companion.speaking-word .mouth-closed  { opacity: 0; }
+
+      /* ---- Loading spinner: shown during processing states ---- */
+      .spinner {
+        position: absolute;
+        width: 28px; height: 28px;
+        top: -3px; left: -4px;
+        opacity: 0;
+        transition: opacity 0.18s ease;
+        animation: spin 0.95s linear infinite;
+        filter: drop-shadow(0 0 6px rgba(177,78,255,0.7))
+                drop-shadow(0 0 12px rgba(78,166,255,0.4));
+        pointer-events: none;
+      }
+      .spinner svg { width: 100%; height: 100%; display: block; }
+      @keyframes spin {
+        from { transform: rotate(0deg); }
+        to   { transform: rotate(360deg); }
+      }
+
+      /* When processing: hide cursor + accent, show spinner. */
+      #companion.processing .cursor-svg { opacity: 0; }
+      #companion.processing .accent     { opacity: 0; }
+      #companion.processing .spinner    { opacity: 1; }
+      /* recording/guiding states keep the cursor visible */
+
+      /* recording pulse */
+      #companion.recording::before {
+        content: "";
+        position: absolute;
+        top: -10px; left: -10px;
+        width: 40px; height: 40px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(255,78,217,0.4) 0%, transparent 70%);
+        animation: rec-glow 1.0s ease-in-out infinite;
+      }
+      @keyframes rec-glow {
+        0%,100% { opacity: 0.5; transform: scale(0.85); }
+        50%     { opacity: 1;   transform: scale(1.18); }
+      }
+
+      /* guiding ping ring — when stopped at a point */
+      #companion.guiding::after {
+        content: "";
+        position: absolute;
+        top: -10px; left: -10px;
+        width: 40px; height: 40px;
+        border-radius: 50%;
+        border: 2px solid rgba(177,78,255,0.95);
+        animation: ping 1.6s ease-out infinite;
+      }
+      @keyframes ping {
+        0%   { transform: scale(0.55); opacity: 1; }
+        100% { transform: scale(1.9);  opacity: 0; }
+      }
+
+      /* ---- Floating label chip near cursor ---- */
+      #label {
+        position: fixed;
+        pointer-events: none;
+        background: linear-gradient(135deg, rgba(177,78,255,0.95), rgba(78,166,255,0.95));
+        color: #fff;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        box-shadow: 0 6px 20px rgba(177,78,255,0.35), 0 2px 6px rgba(0,0,0,0.4);
+        opacity: 0;
+        transform: translateY(4px) scale(0.9);
+        transition: opacity 0.22s ease, transform 0.22s ease,
+                    left 0.95s cubic-bezier(0.22,1,0.36,1),
+                    top  0.95s cubic-bezier(0.22,1,0.36,1);
+        z-index: 3;
+        max-width: 260px;
+      }
+      #label.visible { opacity: 1; transform: translateY(0) scale(1); }
+
+      /* ---- Subtitle: speech bubble at bottom-center ---- */
+      #subtitle {
+        position: fixed;
+        bottom: 56px;
+        left: 50%;
+        transform: translateX(-50%) translateY(10px);
+        max-width: 64vw;
+        min-width: 320px;
+        padding: 18px 26px 16px;
+        background: linear-gradient(180deg, rgba(20,16,40,0.95) 0%, rgba(8,7,15,0.92) 100%);
+        backdrop-filter: blur(18px);
+        border-radius: 18px;
+        border: 1px solid rgba(177,78,255,0.32);
+        box-shadow: 0 16px 50px rgba(0,0,0,0.55), 0 0 30px rgba(177,78,255,0.18);
+        color: #ECEAF8;
+        font-size: 19px;
+        font-weight: 500;
+        line-height: 1.5;
+        text-align: center;
+        opacity: 0;
+        transition: opacity 0.25s ease, transform 0.25s ease;
+        pointer-events: none;
+        z-index: 4;
+        letter-spacing: 0.05px;
+      }
+      #subtitle.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+      #subtitle::before {
+        content: "Coach";
+        display: block;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 1.6px;
+        text-transform: uppercase;
+        background: linear-gradient(90deg, #B14EFF, #4EA6FF);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+        margin-bottom: 8px;
+      }
+      #subtitle .spoken   { color: #fff; }
+      #subtitle .upcoming { color: #5E5C70; }
+      #subtitle .current  {
+        color: #fff;
+        background: linear-gradient(135deg, rgba(177,78,255,0.45), rgba(78,166,255,0.45));
+        padding: 1px 6px;
+        border-radius: 6px;
+        box-shadow: 0 0 14px rgba(177,78,255,0.5);
+        font-weight: 700;
+      }
+
+      /* ---- Status hint pill — auto-hides when idle ---- */
+      #hint {
+        position: fixed;
+        bottom: 16px; right: 16px;
+        background: rgba(15, 14, 30, 0.85);
+        backdrop-filter: blur(10px);
+        padding: 7px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(255,255,255,0.06);
+        font-size: 11px;
+        color: #8B8B99;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.3s ease;
+        z-index: 5;
+      }
+      #hint.visible { opacity: 0.85; }
+      #hint kbd {
+        background: rgba(255,255,255,0.08);
+        padding: 1px 5px;
+        border-radius: 3px;
+        font-family: monospace;
+        color: #fff;
+        font-size: 10px;
+      }
+      #hint.loading { color: #FFBD2E; opacity: 1; }
+      #hint.error { color: #FF5F56; opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <div id="vignette"></div>
+
+    <div id="companion" class="idle">
+      <svg class="cursor-svg" viewBox="0 0 24 30">
+        <defs>
+          <linearGradient id="cg" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#B14EFF"/>
+            <stop offset="100%" stop-color="#4EA6FF"/>
+          </linearGradient>
+        </defs>
+        <path d="M2 2 L2 22 L7 17 L10 24 L13 23 L10 16 L17 16 Z"
+              fill="url(#cg)" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>
+      </svg>
+      <span class="accent"></span>
+      <div class="spinner">
+        <svg viewBox="0 0 24 24">
+          <defs>
+            <linearGradient id="sg" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%"  stop-color="#B14EFF"/>
+              <stop offset="100%" stop-color="#4EA6FF"/>
+            </linearGradient>
+          </defs>
+          <circle cx="12" cy="12" r="9" fill="none"
+                  stroke="rgba(177,78,255,0.18)" stroke-width="3"/>
+          <circle cx="12" cy="12" r="9" fill="none"
+                  stroke="url(#sg)" stroke-width="3"
+                  stroke-dasharray="32 60" stroke-linecap="round"/>
+        </svg>
+      </div>
+
+      <!-- Cute bear mascot — animatable parts (legs, arms, mouth) -->
+      <div class="mascot">
+        <svg viewBox="0 0 64 80">
+          <!-- legs -->
+          <g class="leg leg-l">
+            <ellipse cx="22" cy="72" rx="7.5" ry="5" fill="#D2A06B"/>
+            <ellipse cx="22" cy="73" rx="3.5" ry="2.5" fill="#F4B58A"/>
+          </g>
+          <g class="leg leg-r">
+            <ellipse cx="42" cy="72" rx="7.5" ry="5" fill="#D2A06B"/>
+            <ellipse cx="42" cy="73" rx="3.5" ry="2.5" fill="#F4B58A"/>
+          </g>
+          <!-- body -->
+          <ellipse cx="32" cy="55" rx="18" ry="15" fill="#E0B080"/>
+          <ellipse cx="32" cy="58" rx="10" ry="8" fill="#F8DDB7"/>
+          <!-- arms -->
+          <g class="arm arm-l">
+            <ellipse cx="14" cy="50" rx="5" ry="8" fill="#D2A06B"/>
+          </g>
+          <g class="arm arm-r">
+            <ellipse cx="50" cy="50" rx="5" ry="8" fill="#D2A06B"/>
+          </g>
+          <!-- ears -->
+          <circle cx="14" cy="18" r="8" fill="#D2A06B"/>
+          <circle cx="50" cy="18" r="8" fill="#D2A06B"/>
+          <circle cx="14" cy="18" r="3.6" fill="#F4B58A"/>
+          <circle cx="50" cy="18" r="3.6" fill="#F4B58A"/>
+          <!-- head -->
+          <circle cx="32" cy="28" r="20" fill="#E0B080"/>
+          <!-- muzzle -->
+          <ellipse cx="32" cy="36" rx="10" ry="7" fill="#F8DDB7"/>
+          <!-- nose -->
+          <ellipse cx="32" cy="32" rx="2.4" ry="1.8" fill="#3B2820"/>
+          <!-- mouth (closed/open variants) -->
+          <g class="mouth">
+            <path class="mouth-closed"
+                  d="M 28 39 Q 32 42 36 39"
+                  fill="none" stroke="#3B2820" stroke-width="1.5" stroke-linecap="round"/>
+            <ellipse class="mouth-open" cx="32" cy="40.5" rx="2.6" ry="2.2" fill="#3B2820"/>
+          </g>
+          <!-- eyes -->
+          <ellipse cx="22" cy="26" rx="2.3" ry="2.8" fill="#3B2820"/>
+          <ellipse cx="42" cy="26" rx="2.3" ry="2.8" fill="#3B2820"/>
+          <circle cx="23" cy="25" r="0.9" fill="#fff"/>
+          <circle cx="43" cy="25" r="0.9" fill="#fff"/>
+          <!-- cheeks -->
+          <circle cx="14" cy="32" r="2.6" fill="#F08080" opacity="0.55"/>
+          <circle cx="50" cy="32" r="2.6" fill="#F08080" opacity="0.55"/>
+        </svg>
+        <div class="think-dots"><span></span><span></span><span></span></div>
+      </div>
+    </div>
+
+    <div id="label"></div>
+    <div id="subtitle"></div>
+
+    <div id="hint">hold <kbd>Right Alt</kbd> to talk</div>
+
+    <script src="overlay.js"></script>
+  </body>
+</html>
